@@ -1,21 +1,29 @@
 # PyScope
 
-PyScope est une application desktop locale qui scanne le dossier `/Users/ludo/PycharmProjects`, analyse chaque projet, détecte la stack et la structure, génère un résumé IA local via Ollama et stocke tout dans SQLite. L’architecture est modulaire et conçue pour être maintenable.
+PyScope est une application desktop locale qui analyse des projets sur disque, détecte leur stack, calcule un score de santé, génère un résumé IA via Ollama et affiche le tout dans une interface PySide6 moderne et productive. Toutes les données restent en local et sont stockées en SQLite.
 
-## Fonctionnalités
+## Points clés
 
-- Scan des projets de premier niveau dans `/Users/ludo/PycharmProjects`
-- Analyse de la structure, des fichiers clés, des dépendances et du point d’entrée
-- Classification automatique du type de projet via règles explicites
-- Résumé IA structuré via Ollama en local
-- Stockage SQLite avec cache par hash de contexte
-- Score de santé et détection d’anomalies
-- Recherche, filtres et tri
-- Actions rapides (Finder, Terminal, relance, régénération IA, copie du chemin)
+- 100 % local (analyse, IA, stockage)
+- Scan configurable par dossier racine
+- Détection de stack, dépendances, anomalies et point d’entrée
+- Résumé IA structuré avec cache par hash de contexte
+- Score de santé explicable
+- Interface multi‑pages avec navigation latérale
+
+## Pages disponibles
+
+- Dashboard
+- Projets (liste + détail)
+- Anomalies (vue consolidée)
+- Dépendances (vue consolidée)
+- IA (résumés par projet)
+- Paramètres
+- Historique
 
 ## Prérequis
 
-- Python 3.11+ recommandé (3.10 fonctionne avec `tomli`)
+- Python 3.11+ recommandé
 - Ollama installé et lancé en local
 - Modèle disponible : `qwen2.5-coder`
 
@@ -27,7 +35,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Si tu veux personnaliser la configuration, copie le fichier d’exemple :
+Configuration optionnelle :
 
 ```bash
 cp .env.example .env
@@ -39,6 +47,22 @@ cp .env.example .env
 python main.py
 ```
 
+## Configuration
+
+Les variables suivantes sont supportées (voir `.env.example`) :
+
+- `ROOT_PROJECTS_DIR`
+- `DATABASE_PATH`
+- `OLLAMA_BASE_URL`
+- `OLLAMA_MODEL`
+- `OLLAMA_TIMEOUT`
+- `AI_ENABLED`
+- `AI_MAX_CONTEXT_CHARS`
+- `SCAN_MAX_DEPTH`
+- `SCAN_EXCLUDED_DIRS`
+
+Le dossier de scan peut aussi être changé depuis l’UI, et le choix est persisté.
+
 ## Ollama
 
 Assure-toi qu’Ollama tourne en local et que le modèle est installé :
@@ -48,25 +72,27 @@ ollama pull qwen2.5-coder
 ollama serve
 ```
 
-Si Ollama n’est pas disponible, l’app ignore la génération IA sans planter.
+Si Ollama est indisponible, l’app continue sans IA.
 
 ## Dépannage rapide (IA)
 
-- **IA désactivée** : vérifier `AI_ENABLED=true` dans `.env`.
-- **Ollama indisponible** : vérifier que le service tourne (`ollama serve`) et que `OLLAMA_BASE_URL` est correct.
-- **Modèle manquant** : installer le modèle `qwen2.5-coder` (`ollama pull qwen2.5-coder`).
-- **Contexte trop long** : réduire `AI_MAX_CONTEXT_CHARS`.
+- IA désactivée : vérifier `AI_ENABLED=true`.
+- Ollama indisponible : vérifier que le service tourne (`ollama serve`) et que `OLLAMA_BASE_URL` est correct.
+- Modèle manquant : installer le modèle `qwen2.5-coder`.
+- Contexte trop long : réduire `AI_MAX_CONTEXT_CHARS`.
 
 ## Structure du projet
 
 ```
-pyscope/
+PyScope/
 ├── main.py
 ├── requirements.txt
+├── pyproject.toml
 ├── README.md
 ├── .env.example
 ├── data/
 │   └── pyscope.db
+├── tests/
 └── pyscope/
     ├── __init__.py
     ├── config.py
@@ -91,12 +117,24 @@ pyscope/
     │   └── summarizer.py
     ├── ui/
     │   ├── main_window.py
+    │   ├── navigation_sidebar.py
+    │   ├── dashboard_widget.py
+    │   ├── filters_bar.py
     │   ├── project_list_panel.py
     │   ├── project_detail_panel.py
-    │   ├── filters_bar.py
     │   ├── dialogs.py
     │   ├── styles.py
-    │   └── workers.py
+    │   ├── workers.py
+    │   ├── pages/
+    │   │   ├── dashboard_page.py
+    │   │   ├── projects_page.py
+    │   │   ├── anomalies_page.py
+    │   │   ├── dependencies_page.py
+    │   │   ├── ai_page.py
+    │   │   ├── settings_page.py
+    │   │   └── history_page.py
+    │   └── widgets/
+    │       └── health_indicator.py
     └── utils/
         ├── file_utils.py
         ├── datetime_utils.py
@@ -107,6 +145,6 @@ pyscope/
 
 ## Notes
 
-- La base est créée automatiquement dans `./data/pyscope.db`.
+- La base SQLite est créée automatiquement dans `./data/pyscope.db`.
 - Le contexte IA est hashé pour éviter les régénérations inutiles.
-- L’UI exécute les analyses en arrière-plan pour éviter les blocages.
+- Les analyses tournent en arrière‑plan pour ne pas bloquer l’UI.
