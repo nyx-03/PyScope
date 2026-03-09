@@ -50,6 +50,13 @@ ollama serve
 
 Si Ollama n’est pas disponible, l’app ignore la génération IA sans planter.
 
+## Dépannage rapide (IA)
+
+- **IA désactivée** : vérifier `AI_ENABLED=true` dans `.env`.
+- **Ollama indisponible** : vérifier que le service tourne (`ollama serve`) et que `OLLAMA_BASE_URL` est correct.
+- **Modèle manquant** : installer le modèle `qwen2.5-coder` (`ollama pull qwen2.5-coder`).
+- **Contexte trop long** : réduire `AI_MAX_CONTEXT_CHARS`.
+
 ## Structure du projet
 
 ```

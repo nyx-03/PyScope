@@ -23,17 +23,38 @@ DATA_DEPENDENCIES = {
 }
 
 CLI_DEPENDENCIES = {"click", "typer", "argparse"}
+IMPORT_TOKENS = {
+    "django",
+    "wagtail",
+    "fastapi",
+    "flask",
+    "pyside6",
+    "typer",
+    "click",
+}
+
+KEY_FILES_TO_SCAN = [
+    "main.py",
+    "app.py",
+    "manage.py",
+    "wsgi.py",
+    "asgi.py",
+    "settings.py",
+    "urls.py",
+]
 
 
 def classify_project(project_path: Path, analysis: Dict[str, object]) -> Tuple[str, Optional[str]]:
     entrypoint = _detect_entrypoint(project_path)
     deps_text = _read_dependency_text(project_path)
+    import_signals = _scan_files_for_tokens(project_path, KEY_FILES_TO_SCAN, IMPORT_TOKENS)
+    import_signals.update(_scan_root_py_imports(project_path, IMPORT_TOKENS, max_files=10))
 
-    has_django = _contains_dep(deps_text, "django")
-    has_wagtail = _contains_dep(deps_text, "wagtail")
-    has_fastapi = _contains_dep(deps_text, "fastapi")
-    has_flask = _contains_dep(deps_text, "flask")
-    has_pyside = _contains_dep(deps_text, "pyside6")
+    has_django = _contains_dep(deps_text, "django") or "django" in import_signals or analysis.get("has_django_structure")
+    has_wagtail = _contains_dep(deps_text, "wagtail") or "wagtail" in import_signals
+    has_fastapi = _contains_dep(deps_text, "fastapi") or "fastapi" in import_signals or analysis.get("has_fastapi_app")
+    has_flask = _contains_dep(deps_text, "flask") or "flask" in import_signals or analysis.get("has_flask_app")
+    has_pyside = _contains_dep(deps_text, "pyside6") or "pyside6" in import_signals or analysis.get("has_pyside_app")
 
     if analysis.get("has_manage_py") and has_wagtail:
         return "projet Wagtail", entrypoint or "manage.py"
@@ -49,17 +70,23 @@ def classify_project(project_path: Path, analysis: Dict[str, object]) -> Tuple[s
     if analysis.get("has_package_json") and analysis.get("python_file_count", 0) > 0:
         if has_django or has_fastapi or has_flask:
             return "projet fullstack", entrypoint
+        if analysis.get("has_frontend_folder") or analysis.get("has_backend_folder"):
+            return "projet fullstack", entrypoint
         return "projet Python + frontend JS", entrypoint
 
     if _contains_any(deps_text, DATA_DEPENDENCIES):
         return "projet data / IA", entrypoint
+    if analysis.get("has_data_folder") or analysis.get("has_notebooks") or analysis.get("has_models_folder"):
+        return "projet data / IA", entrypoint
 
-    if _contains_any(deps_text, CLI_DEPENDENCIES):
+    if _contains_any(deps_text, CLI_DEPENDENCIES) or import_signals.intersection(CLI_DEPENDENCIES):
         return "application CLI", entrypoint
 
     if analysis.get("python_file_count", 0) > 0:
         if entrypoint:
             return "script Python", entrypoint
+        if analysis.get("has_src_layout") or analysis.get("has_tests_folder"):
+            return "application CLI", entrypoint
         return "projet inconnu", entrypoint
 
     return "projet inconnu", entrypoint
@@ -90,3 +117,29 @@ def _contains_dep(text: str, dep: str) -> bool:
 
 def _contains_any(text: str, deps: set[str]) -> bool:
     return any(dep.lower() in text for dep in deps)
+
+
+def _scan_files_for_tokens(
+    project_path: Path, filenames: list[str], tokens: set[str]
+) -> set[str]:
+    found: set[str] = set()
+    for filename in filenames:
+        path = project_path / filename
+        if not path.exists() or not path.is_file():
+            continue
+        text = read_text_safe(path, max_bytes=20000).lower()
+        for token in tokens:
+            if token in text:
+                found.add(token)
+    return found
+
+
+def _scan_root_py_imports(project_path: Path, tokens: set[str], max_files: int = 10) -> set[str]:
+    found: set[str] = set()
+    py_files = [p for p in project_path.iterdir() if p.is_file() and p.suffix == ".py"]
+    for path in py_files[:max_files]:
+        text = read_text_safe(path, max_bytes=20000).lower()
+        for token in tokens:
+            if token in text:
+                found.add(token)
+    return found

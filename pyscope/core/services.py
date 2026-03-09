@@ -30,48 +30,87 @@ ProgressCallback = Callable[[int, int, str], None]
 class ProjectService:
     def __init__(self, db: Database, summarizer: ProjectSummarizer) -> None:
         self.db = db
-        self.project_repo = ProjectRepository(db.connection())
-        self.dependency_repo = DependencyRepository(db.connection())
-        self.anomaly_repo = AnomalyRepository(db.connection())
-        self.summary_repo = AISummaryRepository(db.connection())
         self.summarizer = summarizer
 
-    def list_projects(self) -> List[Project]:
-        return self.project_repo.list_projects()
+    def list_projects(self, root_dir: Optional[Path] = None) -> List[Project]:
+        project_repo = ProjectRepository(self.db.connection())
+        return project_repo.list_projects(str(root_dir) if root_dir else None)
 
     def get_project_detail(self, project_id: int) -> Tuple[Optional[Project], List[Dependency], List[Anomaly], Optional[AISummary]]:
-        project = self.project_repo.get_project(project_id)
+        project_repo = ProjectRepository(self.db.connection())
+        dependency_repo = DependencyRepository(self.db.connection())
+        anomaly_repo = AnomalyRepository(self.db.connection())
+        summary_repo = AISummaryRepository(self.db.connection())
+        project = project_repo.get_project(project_id)
         if not project:
             return None, [], [], None
-        deps = self.dependency_repo.list_dependencies(project_id)
-        anomalies = self.anomaly_repo.list_anomalies(project_id)
-        summary = self.summary_repo.get_latest_summary(project_id)
+        deps = dependency_repo.list_dependencies(project_id)
+        anomalies = anomaly_repo.list_anomalies(project_id)
+        summary = summary_repo.get_latest_summary(project_id)
         return project, deps, anomalies, summary
 
     def update_user_fields(self, project_id: int, user_status: Optional[str], user_note: Optional[str], favorite: Optional[bool]) -> None:
-        self.project_repo.update_user_fields(project_id, user_status, user_note, favorite)
+        project_repo = ProjectRepository(self.db.connection())
+        project_repo.update_user_fields(project_id, user_status, user_note, favorite)
 
-    def scan_all(self, root_dir: Path, progress: Optional[ProgressCallback] = None) -> List[Project]:
-        project_paths = discover_projects(root_dir)
+    def get_latest_summary(self, project_id: int) -> Optional[AISummary]:
+        summary_repo = AISummaryRepository(self.db.connection())
+        return summary_repo.get_latest_summary(project_id)
+
+    def get_latest_summaries(self, project_ids: List[int]) -> dict[int, AISummary]:
+        summary_repo = AISummaryRepository(self.db.connection())
+        return summary_repo.list_latest_by_project_ids(project_ids)
+
+    def list_all_anomalies(self, root_dir: Path) -> List[dict]:
+        anomaly_repo = AnomalyRepository(self.db.connection())
+        return anomaly_repo.list_all(str(root_dir))
+
+    def list_all_dependencies(self, root_dir: Path) -> List[dict]:
+        dependency_repo = DependencyRepository(self.db.connection())
+        return dependency_repo.list_all(str(root_dir))
+
+    def scan_all(
+        self,
+        root_dir: Path,
+        progress: Optional[ProgressCallback] = None,
+        max_depth: int = 1,
+        excluded_dirs: Optional[List[str]] = None,
+        cancelled=None,
+    ) -> List[Project]:
+        project_paths = discover_projects(root_dir, max_depth=max_depth, extra_ignored=excluded_dirs)
         total = len(project_paths)
         results: List[Project] = []
         for idx, project_path in enumerate(project_paths, start=1):
+            if cancelled is not None and cancelled.is_set():
+                break
             if progress:
                 progress(idx, total, f"Analyzing {project_path.name}...")
-            project = self._analyze_and_store(project_path)
+            project = self._analyze_and_store(project_path, root_dir)
             results.append(project)
         if progress:
             progress(total, total, "Scan complete")
+            self._mark_missing_projects(root_dir, project_paths)
         return results
 
-    def rescan_project(self, project_path: Path) -> Project:
-        return self._analyze_and_store(project_path)
+    def rescan_project(
+        self, project_path: Path, root_dir: Optional[Path] = None
+    ) -> Project:
+        project = self._analyze_and_store(project_path, root_dir)
+        if root_dir:
+            self._mark_missing_projects(
+                root_dir,
+                discover_projects(root_dir, max_depth=1, extra_ignored=None),
+            )
+        return project
 
     def regenerate_ai_summary(self, project_id: int) -> Optional[AISummary]:
-        project = self.project_repo.get_project(project_id)
+        project_repo = ProjectRepository(self.db.connection())
+        dependency_repo = DependencyRepository(self.db.connection())
+        summary_repo = AISummaryRepository(self.db.connection())
+        project = project_repo.get_project(project_id)
         if not project:
             return None
-        deps = self.dependency_repo.list_dependencies(project_id)
+        deps = dependency_repo.list_dependencies(project_id)
         dep_dicts = [
             {"name": d.dependency_name, "raw": d.raw_line, "source": d.source_file}
             for d in deps
@@ -82,15 +121,17 @@ class ProjectService:
             "probable_entrypoint": project.probable_entrypoint,
         }
         _, context_hash = self.summarizer.build_context(Path(project.path), analysis, dep_dicts)
-        cached = self.summary_repo.get_cached_summary(project_id, self.summarizer.model_name, context_hash)
+        cached = summary_repo.get_cached_summary(project_id, self.summarizer.model_name, context_hash)
         if cached:
             return cached
         _, summary = self.summarizer.generate_summary(project_id, Path(project.path), analysis, dep_dicts)
         if summary:
-            self.summary_repo.save_summary(summary)
+            summary_repo.save_summary(summary)
         return summary
 
-    def _analyze_and_store(self, project_path: Path) -> Project:
+    def _analyze_and_store(self, project_path: Path, root_dir: Optional[Path] = None) -> Project:
+        if root_dir is None:
+            root_dir = project_path.parent
         analysis = analyze_project(project_path)
         project_type, entrypoint = classify_project(project_path, analysis)
         deps = parse_dependencies(project_path)
@@ -104,6 +145,8 @@ class ProjectService:
             id=None,
             name=analysis["name"],
             path=str(project_path),
+            root_dir=str(root_dir),
+            is_missing=False,
             project_type=project_type,
             probable_entrypoint=entrypoint,
             git_branch=analysis.get("git_branch"),
@@ -133,34 +176,51 @@ class ProjectService:
             user_note=analysis.get("user_note"),
         )
 
-        project_id = self.project_repo.upsert_project(project)
-        project.id = project_id
-
         dep_models = [
             Dependency(
                 id=None,
-                project_id=project_id,
+                project_id=0,
                 dependency_name=dep["name"],
                 raw_line=dep["raw"],
                 source_file=dep["source"],
             )
             for dep in deps
         ]
-        self.dependency_repo.replace_dependencies(project_id, dep_models)
 
         anomaly_models = [
-            Anomaly(id=None, project_id=project_id, message=a["message"], severity=a["severity"])
+            Anomaly(id=None, project_id=0, message=a["message"], severity=a["severity"])
             for a in anomalies
         ]
-        self.anomaly_repo.replace_anomalies(project_id, anomaly_models)
+
+        with self.db.transaction() as conn:
+            project_repo = ProjectRepository(conn)
+            dependency_repo = DependencyRepository(conn)
+            anomaly_repo = AnomalyRepository(conn)
+
+            project_id = project_repo.upsert_project(project, commit=False)
+            project.id = project_id
+
+            for dep in dep_models:
+                dep.project_id = project_id
+            dependency_repo.replace_dependencies(project_id, dep_models, commit=False)
+
+            for anomaly in anomaly_models:
+                anomaly.project_id = project_id
+            anomaly_repo.replace_anomalies(project_id, anomaly_models, commit=False)
 
         _, context_hash = self.summarizer.build_context(project_path, analysis, deps)
-        cached = self.summary_repo.get_cached_summary(project_id, self.summarizer.model_name, context_hash)
+        summary_repo = AISummaryRepository(self.db.connection())
+        cached = summary_repo.get_cached_summary(project_id, self.summarizer.model_name, context_hash)
         if cached:
             logger.info("Using cached AI summary for %s", project.name)
         else:
             _, summary = self.summarizer.generate_summary(project_id, project_path, analysis, deps)
             if summary:
-                self.summary_repo.save_summary(summary)
+                summary_repo.save_summary(summary)
 
         return project
+
+    def _mark_missing_projects(self, root_dir: Path, project_paths: List[Path]) -> None:
+        project_repo = ProjectRepository(self.db.connection())
+        present_paths = {str(p) for p in project_paths}
+        project_repo.mark_missing_by_root(str(root_dir), present_paths)

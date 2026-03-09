@@ -18,10 +18,14 @@ def _load_env() -> None:
 @dataclass(frozen=True)
 class AppConfig:
     root_projects_dir: Path
+    scan_max_depth: int
+    scan_excluded_dirs: list[str]
     ollama_base_url: str
     ollama_model: str
     ollama_timeout: int
     database_path: Path
+    ai_enabled: bool
+    ai_max_context_chars: int
 
 
 _config: AppConfig | None = None
@@ -34,19 +38,31 @@ def get_config() -> AppConfig:
 
     _load_env()
 
+    default_root = Path.home() / "Projects"
+    if not default_root.exists():
+        default_root = Path.home()
     root_projects_dir = Path(
-        os.getenv("ROOT_PROJECTS_DIR", "/Users/ludo/PycharmProjects")
+        os.getenv("ROOT_PROJECTS_DIR", str(default_root))
     ).expanduser()
+    scan_max_depth = int(os.getenv("SCAN_MAX_DEPTH", "1"))
+    excluded_raw = os.getenv("SCAN_EXCLUDED_DIRS", "")
+    scan_excluded_dirs = [d.strip() for d in excluded_raw.split(",") if d.strip()]
     ollama_base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_model = os.getenv("OLLAMA_MODEL", "qwen2.5-coder")
     ollama_timeout = int(os.getenv("OLLAMA_TIMEOUT", "120"))
     database_path = Path(os.getenv("DATABASE_PATH", "./data/pyscope.db"))
+    ai_enabled = os.getenv("AI_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
+    ai_max_context_chars = int(os.getenv("AI_MAX_CONTEXT_CHARS", "6000"))
 
     _config = AppConfig(
         root_projects_dir=root_projects_dir,
+        scan_max_depth=scan_max_depth,
+        scan_excluded_dirs=scan_excluded_dirs,
         ollama_base_url=ollama_base_url,
         ollama_model=ollama_model,
         ollama_timeout=ollama_timeout,
         database_path=database_path,
+        ai_enabled=ai_enabled,
+        ai_max_context_chars=ai_max_context_chars,
     )
     return _config

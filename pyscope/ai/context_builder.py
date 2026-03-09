@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from pathlib import Path
 from typing import Dict, List, Tuple
 
@@ -12,8 +13,21 @@ MAX_CONTEXT_CHARS = 6000
 MAX_README_CHARS = 2000
 MAX_EXCERPT_CHARS = 1200
 
+SECRET_PATTERNS = [
+    re.compile(r"(SECRET_KEY|API_KEY|TOKEN|PASSWORD|ACCESS_KEY|PRIVATE_KEY)\\s*[:=]\\s*['\\\"]?([^'\\\"\\n]+)", re.IGNORECASE),
+    re.compile(r"(AWS_SECRET_ACCESS_KEY|AWS_ACCESS_KEY_ID)\\s*[:=]\\s*['\\\"]?([^'\\\"\\n]+)", re.IGNORECASE),
+    re.compile(r"(OPENAI_API_KEY|OLLAMA_API_KEY)\\s*[:=]\\s*['\\\"]?([^'\\\"\\n]+)", re.IGNORECASE),
+    re.compile(r"sk-[A-Za-z0-9]{20,}"),
+    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+]
 
-def build_context(project_path: Path, analysis: Dict[str, object], dependencies: List[Dict[str, str]]) -> Tuple[str, str]:
+
+def build_context(
+    project_path: Path,
+    analysis: Dict[str, object],
+    dependencies: List[Dict[str, str]],
+    max_chars: int | None = None,
+) -> Tuple[str, str]:
     sections: List[str] = []
 
     sections.append(f"Project name: {analysis.get('name')}")
@@ -38,7 +52,8 @@ def build_context(project_path: Path, analysis: Dict[str, object], dependencies:
         sections.append("Key file excerpts:\n" + "\n---\n".join(excerpts))
 
     context = "\n\n".join(sections)
-    context = truncate_text(context, MAX_CONTEXT_CHARS)
+    limit = max_chars if max_chars is not None else MAX_CONTEXT_CHARS
+    context = truncate_text(context, limit)
     context_hash = hashlib.sha256(context.encode("utf-8")).hexdigest()
     return context, context_hash
 
@@ -60,7 +75,7 @@ def _read_readme(project_path: Path) -> str:
     for name in ("README.md", "readme.md", "README.txt"):
         path = project_path / name
         if path.exists():
-            return truncate_text(read_text_safe(path), MAX_README_CHARS)
+            return truncate_text(_redact_secrets(read_text_safe(path)), MAX_README_CHARS)
     return ""
 
 
@@ -70,7 +85,19 @@ def _collect_excerpts(project_path: Path) -> List[str]:
         path = project_path / filename
         if not path.exists():
             continue
-        text = truncate_text(read_text_safe(path), MAX_EXCERPT_CHARS)
+        text = truncate_text(_redact_secrets(read_text_safe(path)), MAX_EXCERPT_CHARS)
         if text:
             excerpts.append(f"{filename}:\n{text}")
     return excerpts
+
+
+def _redact_secrets(text: str) -> str:
+    if not text:
+        return text
+    redacted = text
+    for pattern in SECRET_PATTERNS:
+        if pattern.pattern.startswith("sk-") or pattern.pattern.startswith("ghp_"):
+            redacted = pattern.sub("<REDACTED_TOKEN>", redacted)
+        else:
+            redacted = pattern.sub(r"\\1=<REDACTED>", redacted)
+    return redacted

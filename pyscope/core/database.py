@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable
 
@@ -11,6 +13,8 @@ SCHEMA_STATEMENTS: Iterable[str] = [
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
         path TEXT NOT NULL UNIQUE,
+        root_dir TEXT,
+        is_missing INTEGER DEFAULT 0,
         project_type TEXT,
         probable_entrypoint TEXT,
         git_branch TEXT,
@@ -85,27 +89,96 @@ SCHEMA_STATEMENTS: Iterable[str] = [
     """,
 ]
 
+SCHEMA_VERSION = 2
+
 
 class Database:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA foreign_keys = ON;")
-        self._init_schema()
+        self._local = threading.local()
+        conn = self.connection()
+        self._init_schema(conn)
 
-    def _init_schema(self) -> None:
-        cursor = self._conn.cursor()
+    def _configure_connection(self, conn: sqlite3.Connection) -> None:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON;")
+        conn.execute("PRAGMA journal_mode = WAL;")
+        conn.execute("PRAGMA synchronous = NORMAL;")
+
+    def _init_schema(self, conn: sqlite3.Connection) -> None:
+        cursor = conn.cursor()
         for stmt in SCHEMA_STATEMENTS:
             cursor.execute(stmt)
-        self._conn.commit()
+        conn.commit()
+        self._init_schema_version(conn)
+        self._run_migrations(conn)
+
+    def _init_schema_version(self, conn: sqlite3.Connection) -> None:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_version (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                version INTEGER NOT NULL
+            );
+            """
+        )
+        row = conn.execute("SELECT version FROM schema_version WHERE id = 1;").fetchone()
+        if row is None:
+            conn.execute("INSERT INTO schema_version (id, version) VALUES (1, 0);")
+            conn.commit()
+
+    def _get_schema_version(self, conn: sqlite3.Connection) -> int:
+        row = conn.execute("SELECT version FROM schema_version WHERE id = 1;").fetchone()
+        return int(row["version"]) if row else 0
+
+    def _set_schema_version(self, conn: sqlite3.Connection, version: int) -> None:
+        conn.execute("UPDATE schema_version SET version = ? WHERE id = 1;", (version,))
+
+    def _run_migrations(self, conn: sqlite3.Connection) -> None:
+        version = self._get_schema_version(conn)
+
+        if version < 1:
+            self._ensure_column(conn, "projects", "root_dir", "TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_projects_root_dir ON projects(root_dir);")
+            self._set_schema_version(conn, 1)
+
+        if version < 2:
+            self._ensure_column(conn, "projects", "is_missing", "INTEGER DEFAULT 0")
+            self._set_schema_version(conn, 2)
+
+        conn.commit()
+
+    def _ensure_column(self, conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+        rows = conn.execute(f"PRAGMA table_info({table});").fetchall()
+        existing = {row["name"] for row in rows}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def};")
 
     def connection(self) -> sqlite3.Connection:
-        return self._conn
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.db_path)
+            self._configure_connection(conn)
+            self._local.conn = conn
+        return conn
+
+    @contextmanager
+    def transaction(self) -> sqlite3.Connection:
+        conn = self.connection()
+        try:
+            conn.execute("BEGIN")
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
 
     def close(self) -> None:
-        self._conn.close()
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
 
     def __enter__(self) -> "Database":
         return self

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from pyscope.core.models import Project
+from pyscope.utils.datetime_utils import pretty_datetime
 
 
 class ProjectListPanel(QWidget):
@@ -54,19 +55,19 @@ class ProjectListItemWidget(QWidget):
     def __init__(self, project: Project) -> None:
         super().__init__()
         self.setStyleSheet(
-            "background: #232a33; border: 1px solid #2e3641; border-radius: 8px;"
+            "background: #232a33; border: 1px solid #2e3641; border-radius: 10px;"
         )
         self._name_full = project.name
         self._type_full = project.project_type or "projet inconnu"
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(6)
+        self.setToolTip(project.path)
         top = QHBoxLayout()
         self.name_label = QLabel(self._name_full)
         self.name_label.setStyleSheet("font-weight: 600; font-size: 14px;")
         self.name_label.setToolTip(self._name_full)
-        self.score_label = QLabel(f"{project.health_score} • {project.health_status or '-'}")
-        self.score_label.setStyleSheet("color: #9fb3c8; font-size: 12px;")
+        self.score_label = _health_pill(project.health_score, project.health_status or "-")
         top.addWidget(self.name_label)
         top.addStretch(1)
         top.addWidget(self.score_label)
@@ -75,13 +76,18 @@ class ProjectListItemWidget(QWidget):
         self.type_label.setStyleSheet("color: #b7c0cc; font-size: 12px;")
         self.type_label.setToolTip(self._type_full)
 
-        badges = _build_badges(project, max_badges=3)
+        self._meta_full = _build_meta(project)
+        self.meta_label = QLabel(self._meta_full)
+        self.meta_label.setObjectName("MetaLabel")
+
+        badges = _build_badges(project, max_badges=4)
         layout.addLayout(top)
         layout.addWidget(self.type_label)
+        layout.addWidget(self.meta_label)
         layout.addWidget(badges)
 
     def sizeHint(self) -> QSize:
-        return QSize(280, 86)
+        return QSize(280, 96)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -95,14 +101,37 @@ class ProjectListItemWidget(QWidget):
         self.name_label.setText(fm.elidedText(self._name_full, Qt.ElideRight, available))
         fm2 = QFontMetrics(self.type_label.font())
         self.type_label.setText(fm2.elidedText(self._type_full, Qt.ElideRight, total_width))
+        fm3 = QFontMetrics(self.meta_label.font())
+        self.meta_label.setText(fm3.elidedText(self._meta_full, Qt.ElideRight, total_width))
 
 
 def _badge(text: str) -> QLabel:
     label = QLabel(text)
-    label.setStyleSheet(
-        "background: #2f3742; padding: 2px 6px; border-radius: 6px; color: #d0d7de;"
-    )
+    label.setObjectName("Badge")
+    label.setProperty("badgeType", text)
     return label
+
+
+def _health_pill(score: int, status: str) -> QLabel:
+    label = QLabel(f"{score} • {status}")
+    label.setObjectName("HealthPill")
+    label.setProperty("healthLevel", status)
+    label.style().polish(label)
+    return label
+
+
+def _build_meta(project: Project) -> str:
+    parts = []
+    if project.last_modified_at:
+        parts.append(f"Maj: {pretty_datetime(project.last_modified_at)}")
+    else:
+        parts.append("Maj: -")
+    parts.append(f"Fichiers: {project.file_count}")
+    if project.python_file_count:
+        parts.append(f"Python: {project.python_file_count}")
+    if project.has_git and project.git_branch:
+        parts.append(f"Git: {project.git_branch}")
+    return " • ".join(parts)
 
 
 def _build_badges(project: Project, max_badges: int = 3) -> QWidget:

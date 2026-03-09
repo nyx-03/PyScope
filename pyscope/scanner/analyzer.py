@@ -31,31 +31,61 @@ def analyze_project(project_path: Path) -> Dict[str, object]:
         "total_size_bytes": 0,
         "last_modified_at": None,
         "git_branch": None,
+        "has_django_structure": False,
+        "has_fastapi_app": False,
+        "has_flask_app": False,
+        "has_pyside_app": False,
+        "has_src_layout": False,
+        "has_tests_folder": False,
+        "has_data_folder": False,
+        "has_notebooks": False,
+        "has_models_folder": False,
+        "has_frontend_folder": False,
+        "has_backend_folder": False,
     }
 
     latest_mtime = 0.0
+
+    VENV_DIRS = {".venv", "venv", "env"}
 
     def _check_special_paths(p: Path) -> None:
         nonlocal stats
         name = p.name
         if name == ".git":
             stats["has_git"] = True
-        if name in {".venv", "venv", "env"}:
+        if name in VENV_DIRS:
             stats["has_venv"] = True
         if name == "tests" and p.is_dir():
             stats["has_tests"] = True
+            stats["has_tests_folder"] = True
+        if name == "src" and p.is_dir():
+            stats["has_src_layout"] = True
+        if name in {"data", "datasets"} and p.is_dir():
+            stats["has_data_folder"] = True
+        if name in {"notebooks", "nb"} and p.is_dir():
+            stats["has_notebooks"] = True
+        if name == "models" and p.is_dir():
+            stats["has_models_folder"] = True
+        if name in {"frontend", "client", "web"} and p.is_dir():
+            stats["has_frontend_folder"] = True
+        if name in {"backend", "server", "api"} and p.is_dir():
+            stats["has_backend_folder"] = True
 
     for entry in project_path.iterdir():
+        _check_special_paths(entry)
         if entry.name in IGNORED_DIRS:
             continue
-        _check_special_paths(entry)
         if entry.is_file():
             if entry.name in IMPORTANT_FILES:
                 _flag_file(stats, entry.name)
 
     for root, dirs, files in os.walk(project_path):
-        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
-        for d in dirs:
+        for d in list(dirs):
+            if d in IGNORED_DIRS:
+                if d in VENV_DIRS:
+                    stats["has_venv"] = True
+                dirs.remove(d)
+                continue
             _check_special_paths(Path(root) / d)
         for filename in files:
             if filename in IMPORTANT_FILES:
@@ -70,6 +100,19 @@ def analyze_project(project_path: Path) -> Dict[str, object]:
             stats["file_count"] += 1
             if path.suffix == ".py":
                 stats["python_file_count"] += 1
+            if filename in {"settings.py", "urls.py"}:
+                stats["has_django_structure"] = True
+            if filename in {"asgi.py", "wsgi.py"}:
+                stats["has_django_structure"] = True
+            if filename in {"app.py", "main.py"}:
+                content = _safe_read(path, max_bytes=20000)
+                lowered = content.lower()
+                if "fastapi(" in lowered:
+                    stats["has_fastapi_app"] = True
+                if "flask(" in lowered:
+                    stats["has_flask_app"] = True
+                if "pyside6" in lowered or "qtwidgets" in lowered:
+                    stats["has_pyside_app"] = True
 
     stats["last_modified_at"] = iso_from_timestamp(latest_mtime) if latest_mtime else None
 
@@ -104,3 +147,20 @@ def _flag_file(stats: Dict[str, object], filename: str) -> None:
         stats["has_package_json"] = True
     elif filename in {"pytest.ini", "tox.ini"}:
         stats["has_tests"] = True
+
+
+def _safe_read(path: Path, max_bytes: int) -> str:
+    try:
+        with path.open("rb") as f:
+            data = f.read(max_bytes)
+    except OSError:
+        return ""
+    if b"\x00" in data:
+        return ""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            return data.decode("latin-1")
+        except UnicodeDecodeError:
+            return ""

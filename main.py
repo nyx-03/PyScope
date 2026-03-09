@@ -21,7 +21,12 @@ def main() -> int:
 
     db = Database(config.database_path)
     client = OllamaClient(config.ollama_base_url, timeout=config.ollama_timeout)
-    summarizer = ProjectSummarizer(client, config.ollama_model)
+    summarizer = ProjectSummarizer(
+        client,
+        config.ollama_model,
+        enabled=config.ai_enabled,
+        max_context_chars=config.ai_max_context_chars,
+    )
     service = ProjectService(db, summarizer)
 
     app = QApplication(sys.argv)

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from typing import List, Optional
+from pathlib import Path
 
-from PySide6.QtCore import Signal, Qt
+from PySide6.QtCore import Signal, Qt, QSignalBlocker
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -21,6 +22,7 @@ from PySide6.QtWidgets import (
 from pyscope.core.models import Project, Dependency, Anomaly, AISummary
 from pyscope.utils.datetime_utils import pretty_datetime
 from pyscope.utils.size_utils import format_size
+from pyscope.ui.widgets.health_indicator import HealthIndicator
 
 
 class ProjectDetailPanel(QWidget):
@@ -46,7 +48,21 @@ class ProjectDetailPanel(QWidget):
 
         self.info_group = QGroupBox("Informations générales")
         self.info_layout = QVBoxLayout(self.info_group)
+        self.info_layout.setSpacing(6)
         self.info_labels = {}
+        label_map = {
+            "Name": "Nom",
+            "Path": "Chemin",
+            "Type": "Type",
+            "Health": "Santé",
+            "Entrypoint": "Point d'entrée",
+            "Git Branch": "Branche Git",
+            "Last Modified": "Dernière modif",
+            "Last Scanned": "Dernier scan",
+            "Files": "Fichiers",
+            "Python Files": "Fichiers Python",
+            "Size": "Taille",
+        }
         for key in [
             "Name",
             "Path",
@@ -60,22 +76,77 @@ class ProjectDetailPanel(QWidget):
             "Python Files",
             "Size",
         ]:
+            if key == "Health":
+                self.health_indicator = HealthIndicator()
+                row = QHBoxLayout()
+                key_label = QLabel(f"{label_map.get(key, key)} :")
+                key_label.setObjectName("InfoKey")
+                key_label.setMinimumWidth(130)
+                row.addWidget(key_label)
+                row.addWidget(self.health_indicator)
+                row.addStretch(1)
+                self.info_layout.addLayout(row)
+                continue
             label = QLabel("-")
             label.setWordWrap(True)
             label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            label.setObjectName("InfoValue")
             self.info_labels[key] = label
             row = QHBoxLayout()
-            row.addWidget(QLabel(f"{key}:"))
+            key_label = QLabel(f"{label_map.get(key, key)} :")
+            key_label.setObjectName("InfoKey")
+            key_label.setMinimumWidth(130)
+            row.addWidget(key_label)
             row.addWidget(label)
             row.addStretch(1)
             self.info_layout.addLayout(row)
 
         self.ai_group = QGroupBox("Résumé IA")
         self.ai_layout = QVBoxLayout(self.ai_group)
-        self.ai_text = QTextEdit()
-        self.ai_text.setReadOnly(True)
-        self.ai_text.setLineWrapMode(QTextEdit.WidgetWidth)
-        self.ai_layout.addWidget(self.ai_text)
+        self.ai_layout.setSpacing(8)
+
+        self.ai_short = QTextEdit()
+        self.ai_short.setReadOnly(True)
+        self.ai_short.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.ai_short.setObjectName("AiBlock")
+
+        self.ai_tech = QTextEdit()
+        self.ai_tech.setReadOnly(True)
+        self.ai_tech.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.ai_tech.setObjectName("AiBlock")
+
+        self.ai_purpose = QTextEdit()
+        self.ai_purpose.setReadOnly(True)
+        self.ai_purpose.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.ai_purpose.setObjectName("AiBlock")
+
+        self.ai_stack = QTextEdit()
+        self.ai_stack.setReadOnly(True)
+        self.ai_stack.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.ai_stack.setObjectName("AiBlock")
+
+        self.ai_maturity = QTextEdit()
+        self.ai_maturity.setReadOnly(True)
+        self.ai_maturity.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.ai_maturity.setObjectName("AiBlock")
+
+        self.ai_warnings = QTextEdit()
+        self.ai_warnings.setReadOnly(True)
+        self.ai_warnings.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.ai_warnings.setObjectName("AiBlockList")
+
+        self.ai_next = QTextEdit()
+        self.ai_next.setReadOnly(True)
+        self.ai_next.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.ai_next.setObjectName("AiBlockList")
+
+        self.ai_layout.addWidget(_ai_section("Résumé court", self.ai_short))
+        self.ai_layout.addWidget(_ai_section("Résumé technique", self.ai_tech))
+        self.ai_layout.addWidget(_ai_section("Finalité probable", self.ai_purpose))
+        self.ai_layout.addWidget(_ai_section("Stack détectée", self.ai_stack))
+        self.ai_layout.addWidget(_ai_section("Niveau de maturité", self.ai_maturity))
+        self.ai_layout.addWidget(_ai_section("Avertissements", self.ai_warnings))
+        self.ai_layout.addWidget(_ai_section("Recommandations", self.ai_next))
 
         self.dep_group = QGroupBox("Dépendances")
         self.dep_layout = QVBoxLayout(self.dep_group)
@@ -100,34 +171,42 @@ class ProjectDetailPanel(QWidget):
         self.notes_layout.addLayout(status_row)
         self.notes_text = QTextEdit()
         self.notes_text.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.notes_text.setPlaceholderText("Ajoutez une note sur ce projet...")
         self.notes_layout.addWidget(self.notes_text)
         self.save_note_btn = QPushButton("Enregistrer")
         self.notes_layout.addWidget(self.save_note_btn)
 
         self.actions_group = QGroupBox("Actions rapides")
-        self.actions_layout = QHBoxLayout(self.actions_group)
+        self.actions_layout = QVBoxLayout(self.actions_group)
+        self.actions_primary = QHBoxLayout()
+        self.actions_secondary = QHBoxLayout()
         self.btn_open = QPushButton("Ouvrir dossier")
+        self.btn_open.setObjectName("PrimaryAction")
         self.btn_terminal = QPushButton("Ouvrir terminal")
+        self.btn_terminal.setObjectName("PrimaryAction")
         self.btn_rescan = QPushButton("Relancer analyse")
+        self.btn_rescan.setObjectName("PrimaryAction")
         self.btn_ai = QPushButton("Régénérer IA")
+        self.btn_ai.setObjectName("PrimaryAction")
         self.btn_copy = QPushButton("Copier chemin")
+        self.btn_copy.setObjectName("SecondaryAction")
         self.btn_deps = QPushButton("Afficher dépendances")
+        self.btn_deps.setObjectName("SecondaryAction")
         self.btn_favorite = QPushButton("Marquer favori")
+        self.btn_favorite.setObjectName("SecondaryAction")
         self.btn_vscode = QPushButton("Ouvrir VS Code")
+        self.btn_vscode.setObjectName("SecondaryAction")
         self.btn_pycharm = QPushButton("Ouvrir PyCharm")
+        self.btn_pycharm.setObjectName("SecondaryAction")
 
-        for btn in [
-            self.btn_open,
-            self.btn_terminal,
-            self.btn_rescan,
-            self.btn_ai,
-            self.btn_copy,
-            self.btn_deps,
-            self.btn_favorite,
-            self.btn_vscode,
-            self.btn_pycharm,
-        ]:
-            self.actions_layout.addWidget(btn)
+        for btn in [self.btn_open, self.btn_terminal, self.btn_rescan, self.btn_ai]:
+            self.actions_primary.addWidget(btn)
+        self.actions_primary.addStretch(1)
+        for btn in [self.btn_copy, self.btn_deps, self.btn_favorite, self.btn_vscode, self.btn_pycharm]:
+            self.actions_secondary.addWidget(btn)
+        self.actions_secondary.addStretch(1)
+        self.actions_layout.addLayout(self.actions_primary)
+        self.actions_layout.addLayout(self.actions_secondary)
 
         self.layout.addWidget(self.info_group)
         self.layout.addWidget(self.ai_group)
@@ -151,6 +230,10 @@ class ProjectDetailPanel(QWidget):
         self.favorite_check.toggled.connect(self.favorite_toggled.emit)
 
         self.current_project: Optional[Project] = None
+        self._empty_label = QLabel("")
+        self._empty_label.setStyleSheet("color: #9fb3c8; font-size: 13px;")
+        self._empty_label.setWordWrap(True)
+        self.layout.addWidget(self._empty_label)
 
     def update_view(
         self,
@@ -163,7 +246,7 @@ class ProjectDetailPanel(QWidget):
         self.info_labels["Name"].setText(project.name)
         self.info_labels["Path"].setText(project.path)
         self.info_labels["Type"].setText(project.project_type or "-")
-        self.info_labels["Health"].setText(f"{project.health_score} • {project.health_status}")
+        self.health_indicator.set_health(project.health_score, project.health_status or "-")
         self.info_labels["Entrypoint"].setText(project.probable_entrypoint or "-")
         self.info_labels["Git Branch"].setText(project.git_branch or "-")
         self.info_labels["Last Modified"].setText(pretty_datetime(project.last_modified_at))
@@ -173,51 +256,94 @@ class ProjectDetailPanel(QWidget):
         self.info_labels["Size"].setText(format_size(project.total_size_bytes))
 
         self.dep_list.clear()
-        for dep in dependencies:
-            self.dep_list.addItem(f"{dep.dependency_name} ({dep.source_file})")
+        if dependencies:
+            for dep in dependencies:
+                self.dep_list.addItem(f"{dep.dependency_name} ({dep.source_file})")
+        else:
+            self.dep_list.addItem("Aucune dépendance détectée")
 
         self.anomaly_list.clear()
-        for anomaly in anomalies:
-            self.anomaly_list.addItem(f"[{anomaly.severity}] {anomaly.message}")
+        if anomalies:
+            for anomaly in anomalies:
+                self.anomaly_list.addItem(f"[{anomaly.severity}] {anomaly.message}")
+        else:
+            self.anomaly_list.addItem("Aucune anomalie détectée")
 
         self.notes_text.setPlainText(project.user_note or "")
-        self.status_combo.setCurrentText(project.user_status or "")
-        self.favorite_check.setChecked(project.favorite)
+        with QSignalBlocker(self.status_combo):
+            self.status_combo.setCurrentText(project.user_status or "")
+        with QSignalBlocker(self.favorite_check):
+            self.favorite_check.setChecked(project.favorite)
 
         if summary:
-            self.ai_text.setPlainText(_format_summary(summary))
+            self.ai_short.setPlainText(summary.short_summary or "-")
+            self.ai_tech.setPlainText(summary.technical_summary or "-")
+            self.ai_purpose.setPlainText(summary.probable_purpose or "-")
+            self.ai_stack.setPlainText(summary.detected_stack or "-")
+            self.ai_maturity.setPlainText(summary.maturity_level or "-")
+            self.ai_warnings.setPlainText(_format_list(summary.warnings))
+            self.ai_next.setPlainText(_format_list(summary.suggested_next_steps))
         else:
-            self.ai_text.setPlainText("Résumé IA non disponible.")
+            self.ai_short.setPlainText("Résumé IA non disponible.")
+            self.ai_tech.setPlainText("-")
+            self.ai_purpose.setPlainText("-")
+            self.ai_stack.setPlainText("-")
+            self.ai_maturity.setPlainText("-")
+            self.ai_warnings.setPlainText("-")
+            self.ai_next.setPlainText("-")
 
     def clear(self) -> None:
         self.current_project = None
         for label in self.info_labels.values():
             label.setText("-")
+        self.health_indicator.set_health(0, "-")
         self.dep_list.clear()
         self.anomaly_list.clear()
-        self.ai_text.clear()
+        self.ai_short.clear()
+        self.ai_tech.clear()
+        self.ai_purpose.clear()
+        self.ai_stack.clear()
+        self.ai_maturity.clear()
+        self.ai_warnings.clear()
+        self.ai_next.clear()
         self.notes_text.clear()
         self.status_combo.setCurrentIndex(0)
         self.favorite_check.setChecked(False)
+        self._empty_label.setText("")
+
+    def show_empty_state(self, root_dir: Path) -> None:
+        self._empty_label.setText(
+            f"Aucun projet à afficher pour : {root_dir}\\n"
+            "Lancez un scan ou changez le dossier."
+        )
 
     def _on_save_note(self) -> None:
         self.note_saved.emit(self.notes_text.toPlainText())
 
 
-def _format_summary(summary: AISummary) -> str:
-    lines = []
-    if summary.short_summary:
-        lines.append("Short Summary:\n" + summary.short_summary)
-    if summary.technical_summary:
-        lines.append("Technical Summary:\n" + summary.technical_summary)
-    if summary.probable_purpose:
-        lines.append("Probable Purpose:\n" + summary.probable_purpose)
-    if summary.detected_stack:
-        lines.append("Detected Stack:\n" + summary.detected_stack)
-    if summary.maturity_level:
-        lines.append("Maturity Level:\n" + summary.maturity_level)
-    if summary.warnings:
-        lines.append("Warnings:\n- " + "\n- ".join(summary.warnings))
-    if summary.suggested_next_steps:
-        lines.append("Suggested Next Steps:\n- " + "\n- ".join(summary.suggested_next_steps))
-    return "\n\n".join(lines) if lines else "Résumé IA non disponible."
+def _ai_section(title: str, widget: QTextEdit) -> QWidget:
+    container = QWidget()
+    layout = QVBoxLayout(container)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    label = QLabel(title)
+    label.setObjectName("AiTitle")
+    layout.addWidget(label)
+    layout.addWidget(widget)
+    return container
+
+
+def _format_list(items: List[str]) -> str:
+    if not items:
+        return "-"
+    cleaned = []
+    for item in items:
+        text = (item or "").strip()
+        if not text:
+            continue
+        if text.startswith(("•", "-")):
+            text = text.lstrip("•- ").strip()
+        cleaned.append(text)
+    if not cleaned:
+        return "-"
+    return "\n".join([f"• {item}" for item in cleaned])

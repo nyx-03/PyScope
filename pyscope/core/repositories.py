@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Iterable, List, Optional
 
 from pyscope.core.models import Project, Dependency, Anomaly, AISummary
@@ -10,12 +11,12 @@ class ProjectRepository:
     def __init__(self, conn) -> None:
         self.conn = conn
 
-    def upsert_project(self, project: Project) -> int:
+    def upsert_project(self, project: Project, commit: bool = True) -> int:
         cursor = self.conn.cursor()
         cursor.execute(
             """
             INSERT INTO projects (
-                name, path, project_type, probable_entrypoint, git_branch,
+                name, path, root_dir, is_missing, project_type, probable_entrypoint, git_branch,
                 has_venv, has_requirements, has_pyproject, has_pipfile,
                 has_poetry_lock, has_git, has_readme, has_env_file,
                 has_env_example, has_dockerfile, has_docker_compose,
@@ -24,7 +25,7 @@ class ProjectRepository:
                 last_scanned_at, health_score, health_status, user_status,
                 favorite, user_note
             ) VALUES (
-                :name, :path, :project_type, :probable_entrypoint, :git_branch,
+                :name, :path, :root_dir, :is_missing, :project_type, :probable_entrypoint, :git_branch,
                 :has_venv, :has_requirements, :has_pyproject, :has_pipfile,
                 :has_poetry_lock, :has_git, :has_readme, :has_env_file,
                 :has_env_example, :has_dockerfile, :has_docker_compose,
@@ -35,6 +36,8 @@ class ProjectRepository:
             )
             ON CONFLICT(path) DO UPDATE SET
                 name=excluded.name,
+                root_dir=excluded.root_dir,
+                is_missing=excluded.is_missing,
                 project_type=excluded.project_type,
                 probable_entrypoint=excluded.probable_entrypoint,
                 git_branch=excluded.git_branch,
@@ -64,6 +67,8 @@ class ProjectRepository:
             {
                 "name": project.name,
                 "path": project.path,
+                "root_dir": project.root_dir,
+                "is_missing": int(project.is_missing),
                 "project_type": project.project_type,
                 "probable_entrypoint": project.probable_entrypoint,
                 "git_branch": project.git_branch,
@@ -93,7 +98,8 @@ class ProjectRepository:
                 "user_note": project.user_note,
             },
         )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
         row = self.conn.execute(
             "SELECT id FROM projects WHERE path = ?", (project.path,)
         ).fetchone()
@@ -101,10 +107,22 @@ class ProjectRepository:
             raise RuntimeError(f"Failed to persist project: {project.path}")
         return int(row["id"])
 
-    def list_projects(self) -> List[Project]:
-        rows = self.conn.execute(
-            "SELECT * FROM projects ORDER BY name COLLATE NOCASE ASC"
-        ).fetchall()
+    def list_projects(self, root_dir: Optional[str] = None) -> List[Project]:
+        if root_dir:
+            safe_root = root_dir.rstrip(os.sep)
+            like_pattern = f"{safe_root}{os.sep}%"
+            rows = self.conn.execute(
+                """
+                SELECT * FROM projects
+                WHERE root_dir = ? OR (root_dir IS NULL AND path LIKE ?)
+                ORDER BY name COLLATE NOCASE ASC
+                """,
+                (root_dir, like_pattern),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                "SELECT * FROM projects ORDER BY name COLLATE NOCASE ASC"
+            ).fetchall()
         return [self._row_to_project(row) for row in rows]
 
     def get_project(self, project_id: int) -> Optional[Project]:
@@ -115,7 +133,14 @@ class ProjectRepository:
             return None
         return self._row_to_project(row)
 
-    def update_user_fields(self, project_id: int, user_status: Optional[str], user_note: Optional[str], favorite: Optional[bool]) -> None:
+    def update_user_fields(
+        self,
+        project_id: int,
+        user_status: Optional[str],
+        user_note: Optional[str],
+        favorite: Optional[bool],
+        commit: bool = True,
+    ) -> None:
         if user_status is None and user_note is None and favorite is None:
             return
         updates = []
@@ -132,13 +157,16 @@ class ProjectRepository:
         params["id"] = project_id
         sql = f"UPDATE projects SET {', '.join(updates)} WHERE id = :id"
         self.conn.execute(sql, params)
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
 
     def _row_to_project(self, row) -> Project:
         return Project(
             id=row["id"],
             name=row["name"],
             path=row["path"],
+            root_dir=row["root_dir"],
+            is_missing=bool(row["is_missing"]),
             project_type=row["project_type"],
             probable_entrypoint=row["probable_entrypoint"],
             git_branch=row["git_branch"],
@@ -168,12 +196,36 @@ class ProjectRepository:
             user_note=row["user_note"],
         )
 
+    def mark_missing(self, project_id: int, is_missing: bool, commit: bool = True) -> None:
+        self.conn.execute(
+            "UPDATE projects SET is_missing = ? WHERE id = ?",
+            (int(is_missing), project_id),
+        )
+        if commit:
+            self.conn.commit()
+
+    def mark_missing_by_root(self, root_dir: str, paths_present: set[str], commit: bool = True) -> None:
+        rows = self.conn.execute(
+            "SELECT id, path FROM projects WHERE root_dir = ?",
+            (root_dir,),
+        ).fetchall()
+        for row in rows:
+            is_missing = row["path"] not in paths_present
+            self.conn.execute(
+                "UPDATE projects SET is_missing = ? WHERE id = ?",
+                (int(is_missing), row["id"]),
+            )
+        if commit:
+            self.conn.commit()
+
 
 class DependencyRepository:
     def __init__(self, conn) -> None:
         self.conn = conn
 
-    def replace_dependencies(self, project_id: int, deps: Iterable[Dependency]) -> None:
+    def replace_dependencies(
+        self, project_id: int, deps: Iterable[Dependency], commit: bool = True
+    ) -> None:
         self.conn.execute("DELETE FROM dependencies WHERE project_id = ?", (project_id,))
         self.conn.executemany(
             """
@@ -185,7 +237,8 @@ class DependencyRepository:
                 for d in deps
             ],
         )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
 
     def list_dependencies(self, project_id: int) -> List[Dependency]:
         rows = self.conn.execute(
@@ -203,12 +256,48 @@ class DependencyRepository:
             for row in rows
         ]
 
+    def list_all(self, root_dir: Optional[str] = None) -> List[dict]:
+        if root_dir:
+            safe_root = root_dir.rstrip(os.sep)
+            like_pattern = f"{safe_root}{os.sep}%"
+            rows = self.conn.execute(
+                """
+                SELECT d.dependency_name, d.source_file, p.id as project_id, p.name as project_name
+                FROM dependencies d
+                JOIN projects p ON p.id = d.project_id
+                WHERE p.is_missing = 0 AND (p.root_dir = ? OR (p.root_dir IS NULL AND p.path LIKE ?))
+                ORDER BY p.name COLLATE NOCASE ASC, d.dependency_name COLLATE NOCASE ASC
+                """,
+                (root_dir, like_pattern),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """
+                SELECT d.dependency_name, d.source_file, p.id as project_id, p.name as project_name
+                FROM dependencies d
+                JOIN projects p ON p.id = d.project_id
+                WHERE p.is_missing = 0
+                ORDER BY p.name COLLATE NOCASE ASC, d.dependency_name COLLATE NOCASE ASC
+                """
+            ).fetchall()
+        return [
+            {
+                "project_id": row["project_id"],
+                "project_name": row["project_name"],
+                "dependency_name": row["dependency_name"],
+                "source_file": row["source_file"],
+            }
+            for row in rows
+        ]
+
 
 class AnomalyRepository:
     def __init__(self, conn) -> None:
         self.conn = conn
 
-    def replace_anomalies(self, project_id: int, anomalies: Iterable[Anomaly]) -> None:
+    def replace_anomalies(
+        self, project_id: int, anomalies: Iterable[Anomaly], commit: bool = True
+    ) -> None:
         self.conn.execute("DELETE FROM project_anomalies WHERE project_id = ?", (project_id,))
         self.conn.executemany(
             """
@@ -217,7 +306,8 @@ class AnomalyRepository:
             """,
             [(a.project_id, a.message, a.severity) for a in anomalies],
         )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
 
     def list_anomalies(self, project_id: int) -> List[Anomaly]:
         rows = self.conn.execute(
@@ -231,6 +321,40 @@ class AnomalyRepository:
                 message=row["message"],
                 severity=row["severity"],
             )
+            for row in rows
+        ]
+
+    def list_all(self, root_dir: Optional[str] = None) -> List[dict]:
+        if root_dir:
+            safe_root = root_dir.rstrip(os.sep)
+            like_pattern = f"{safe_root}{os.sep}%"
+            rows = self.conn.execute(
+                """
+                SELECT a.message, a.severity, p.id as project_id, p.name as project_name
+                FROM project_anomalies a
+                JOIN projects p ON p.id = a.project_id
+                WHERE p.is_missing = 0 AND (p.root_dir = ? OR (p.root_dir IS NULL AND p.path LIKE ?))
+                ORDER BY a.severity DESC, p.name COLLATE NOCASE ASC
+                """,
+                (root_dir, like_pattern),
+            ).fetchall()
+        else:
+            rows = self.conn.execute(
+                """
+                SELECT a.message, a.severity, p.id as project_id, p.name as project_name
+                FROM project_anomalies a
+                JOIN projects p ON p.id = a.project_id
+                WHERE p.is_missing = 0
+                ORDER BY a.severity DESC, p.name COLLATE NOCASE ASC
+                """
+            ).fetchall()
+        return [
+            {
+                "project_id": row["project_id"],
+                "project_name": row["project_name"],
+                "message": row["message"],
+                "severity": row["severity"],
+            }
             for row in rows
         ]
 
@@ -265,7 +389,26 @@ class AISummaryRepository:
             return None
         return self._row_to_summary(row)
 
-    def save_summary(self, summary: AISummary) -> None:
+    def list_latest_by_project_ids(self, project_ids: List[int]) -> dict[int, AISummary]:
+        if not project_ids:
+            return {}
+        placeholders = ",".join(["?"] * len(project_ids))
+        rows = self.conn.execute(
+            f"""
+            SELECT * FROM project_ai_summaries
+            WHERE project_id IN ({placeholders})
+            ORDER BY project_id, generated_at DESC
+            """,
+            project_ids,
+        ).fetchall()
+        result: dict[int, AISummary] = {}
+        for row in rows:
+            pid = row["project_id"]
+            if pid not in result:
+                result[pid] = self._row_to_summary(row)
+        return result
+
+    def save_summary(self, summary: AISummary, commit: bool = True) -> None:
         self.conn.execute(
             """
             INSERT OR IGNORE INTO project_ai_summaries (
@@ -288,7 +431,8 @@ class AISummaryRepository:
                 summary.context_hash,
             ),
         )
-        self.conn.commit()
+        if commit:
+            self.conn.commit()
 
     def _row_to_summary(self, row) -> AISummary:
         return AISummary(

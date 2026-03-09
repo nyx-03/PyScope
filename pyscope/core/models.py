@@ -9,6 +9,8 @@ class Project:
     id: Optional[int]
     name: str
     path: str
+    root_dir: Optional[str]
+    is_missing: bool
     project_type: Optional[str]
     probable_entrypoint: Optional[str]
     git_branch: Optional[str]
