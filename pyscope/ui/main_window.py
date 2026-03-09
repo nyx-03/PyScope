@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QSettings
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QApplication,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
     QSplitter,
     QProgressBar,
+    QFileDialog,
 )
 
 from pyscope.core.models import Project
@@ -36,7 +37,8 @@ class MainWindow(QMainWindow):
     def __init__(self, service: ProjectService, root_dir: Path) -> None:
         super().__init__()
         self.service = service
-        self.root_dir = root_dir
+        self.settings = QSettings("PyScope", "PyScope")
+        self.root_dir = self._load_root_dir(root_dir)
         self.projects: List[Project] = []
         self.current_project: Optional[Project] = None
 
@@ -60,7 +62,7 @@ class MainWindow(QMainWindow):
         self.scan_btn = QPushButton("Scanner")
         self.refresh_btn = QPushButton("Actualiser")
         self.settings_btn = QPushButton("Paramètres")
-        self.settings_btn.setEnabled(False)
+        self.settings_btn.setEnabled(True)
 
         top_bar.addWidget(title)
         top_bar.addSpacing(12)
@@ -100,6 +102,7 @@ class MainWindow(QMainWindow):
 
         self.scan_btn.clicked.connect(self.start_scan)
         self.refresh_btn.clicked.connect(self.refresh_list)
+        self.settings_btn.clicked.connect(self.choose_root_dir)
         self.filters.filters_changed.connect(self.apply_filters)
         self.project_list_panel.project_selected.connect(self.load_project)
         self.project_detail_panel.action_requested.connect(self.handle_action)
@@ -107,6 +110,35 @@ class MainWindow(QMainWindow):
         self.project_detail_panel.status_changed.connect(self.change_status)
         self.project_detail_panel.favorite_toggled.connect(self.toggle_favorite)
 
+        self._update_root_label()
+        self.refresh_list()
+
+    def _load_root_dir(self, fallback: Path) -> Path:
+        stored = self.settings.value("root_projects_dir", type=str)
+        if stored:
+            path = Path(stored).expanduser()
+            if path.exists() and path.is_dir():
+                return path
+        return fallback
+
+    def _update_root_label(self) -> None:
+        self.root_label.setText(str(self.root_dir))
+
+    def choose_root_dir(self) -> None:
+        selected = QFileDialog.getExistingDirectory(
+            self,
+            "Choisir le dossier à scanner",
+            str(self.root_dir),
+        )
+        if not selected:
+            return
+        new_path = Path(selected)
+        if not new_path.exists() or not new_path.is_dir():
+            show_error(self, "Erreur", "Le dossier sélectionné est invalide.")
+            return
+        self.root_dir = new_path
+        self.settings.setValue("root_projects_dir", str(new_path))
+        self._update_root_label()
         self.refresh_list()
 
     def refresh_list(self) -> None:
