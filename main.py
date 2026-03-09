@@ -1,0 +1,39 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from PySide6.QtWidgets import QApplication
+
+from pyscope.config import get_config
+from pyscope.core.database import Database
+from pyscope.core.services import ProjectService
+from pyscope.ai.ollama_client import OllamaClient
+from pyscope.ai.summarizer import ProjectSummarizer
+from pyscope.logging_config import setup_logging
+from pyscope.ui.main_window import MainWindow
+from pyscope.ui.styles import APP_STYLESHEET
+
+
+def main() -> int:
+    config = get_config()
+    setup_logging(Path("./data/pyscope.log"))
+
+    db = Database(config.database_path)
+    client = OllamaClient(config.ollama_base_url, timeout=config.ollama_timeout)
+    summarizer = ProjectSummarizer(client, config.ollama_model)
+    service = ProjectService(db, summarizer)
+
+    app = QApplication(sys.argv)
+    app.setStyleSheet(APP_STYLESHEET)
+
+    window = MainWindow(service, config.root_projects_dir)
+    window.show()
+
+    exit_code = app.exec()
+    db.close()
+    return exit_code
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
