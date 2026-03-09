@@ -82,14 +82,39 @@ SCHEMA_STATEMENTS: Iterable[str] = [
     );
     """,
     """
+    CREATE TABLE IF NOT EXISTS project_explanations (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project_id INTEGER NOT NULL,
+        model_name TEXT NOT NULL,
+        overview TEXT,
+        probable_purpose TEXT,
+        detected_stack TEXT,
+        project_structure TEXT,
+        key_files_json TEXT,
+        entrypoint TEXT,
+        local_run TEXT,
+        watchouts_json TEXT,
+        next_steps_json TEXT,
+        generated_at TEXT,
+        context_hash TEXT,
+        status TEXT,
+        error_message TEXT,
+        FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+        UNIQUE(project_id, model_name, context_hash)
+    );
+    """,
+    """
     CREATE INDEX IF NOT EXISTS idx_projects_name ON projects(name);
     """,
     """
     CREATE INDEX IF NOT EXISTS idx_projects_type ON projects(project_type);
     """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_project_explanations_project ON project_explanations(project_id);
+    """,
 ]
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 class Database:
@@ -146,6 +171,36 @@ class Database:
         if version < 2:
             self._ensure_column(conn, "projects", "is_missing", "INTEGER DEFAULT 0")
             self._set_schema_version(conn, 2)
+
+        if version < 3:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS project_explanations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    project_id INTEGER NOT NULL,
+                    model_name TEXT NOT NULL,
+                    overview TEXT,
+                    probable_purpose TEXT,
+                    detected_stack TEXT,
+                    project_structure TEXT,
+                    key_files_json TEXT,
+                    entrypoint TEXT,
+                    local_run TEXT,
+                    watchouts_json TEXT,
+                    next_steps_json TEXT,
+                    generated_at TEXT,
+                    context_hash TEXT,
+                    status TEXT,
+                    error_message TEXT,
+                    FOREIGN KEY(project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                    UNIQUE(project_id, model_name, context_hash)
+                );
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_project_explanations_project ON project_explanations(project_id);"
+            )
+            self._set_schema_version(conn, 3)
 
         conn.commit()
 

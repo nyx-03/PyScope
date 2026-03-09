@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import json
 import logging
 from typing import Dict, List, Optional, Tuple, Any
 
 from pyscope.ai.context_builder import build_context
 from pyscope.ai.ollama_client import OllamaClient
 from pyscope.ai.prompts import SUMMARY_PROMPT
+from pyscope.ai.response_utils import parse_json_response
 from pyscope.core.models import AISummary
 from pyscope.utils.datetime_utils import iso_now
 
@@ -47,7 +47,7 @@ class ProjectSummarizer:
         if not response:
             return context_hash, None
 
-        parsed = _parse_json_response(response)
+        parsed = parse_json_response(response)
         if not parsed:
             return context_hash, None
         validated = _validate_summary_payload(parsed)
@@ -70,18 +70,6 @@ class ProjectSummarizer:
             context_hash=context_hash,
         )
         return context_hash, summary
-
-
-def _parse_json_response(text: str) -> Optional[Dict[str, object]]:
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        pass
-
-    start = text.find("{")
-    end = text.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
 
 
 def _validate_summary_payload(payload: Dict[str, Any]) -> Optional[Dict[str, object]]:
@@ -124,8 +112,3 @@ def _validate_summary_payload(payload: Dict[str, Any]) -> Optional[Dict[str, obj
             payload[key] = payload[key][: max_field - 3] + "..."
 
     return payload
-    try:
-        return json.loads(text[start : end + 1])
-    except json.JSONDecodeError:
-        logger.warning("Failed to parse Ollama JSON response")
-        return None

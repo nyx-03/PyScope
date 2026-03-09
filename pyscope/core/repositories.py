@@ -4,7 +4,7 @@ import json
 import os
 from typing import Iterable, List, Optional
 
-from pyscope.core.models import Project, Dependency, Anomaly, AISummary
+from pyscope.core.models import Project, Dependency, Anomaly, AISummary, ProjectExplanation
 
 
 class ProjectRepository:
@@ -448,4 +448,88 @@ class AISummaryRepository:
             suggested_next_steps=json.loads(row["suggested_next_steps_json"] or "[]"),
             generated_at=row["generated_at"],
             context_hash=row["context_hash"],
+        )
+
+
+class ProjectExplanationRepository:
+    def __init__(self, conn) -> None:
+        self.conn = conn
+
+    def get_cached(self, project_id: int, model_name: str, context_hash: str) -> Optional[ProjectExplanation]:
+        row = self.conn.execute(
+            """
+            SELECT * FROM project_explanations
+            WHERE project_id = ? AND model_name = ? AND context_hash = ?
+            ORDER BY generated_at DESC LIMIT 1
+            """,
+            (project_id, model_name, context_hash),
+        ).fetchone()
+        if not row:
+            return None
+        return self._row_to_explanation(row)
+
+    def get_latest(self, project_id: int) -> Optional[ProjectExplanation]:
+        row = self.conn.execute(
+            """
+            SELECT * FROM project_explanations
+            WHERE project_id = ?
+            ORDER BY generated_at DESC LIMIT 1
+            """,
+            (project_id,),
+        ).fetchone()
+        if not row:
+            return None
+        return self._row_to_explanation(row)
+
+    def save(self, explanation: ProjectExplanation) -> None:
+        self.conn.execute(
+            """
+            INSERT INTO project_explanations (
+                project_id, model_name, overview, probable_purpose, detected_stack,
+                project_structure, key_files_json, entrypoint, local_run, watchouts_json,
+                next_steps_json, generated_at, context_hash, status, error_message
+            ) VALUES (
+                :project_id, :model_name, :overview, :probable_purpose, :detected_stack,
+                :project_structure, :key_files_json, :entrypoint, :local_run, :watchouts_json,
+                :next_steps_json, :generated_at, :context_hash, :status, :error_message
+            )
+            """,
+            {
+                "project_id": explanation.project_id,
+                "model_name": explanation.model_name,
+                "overview": explanation.overview,
+                "probable_purpose": explanation.probable_purpose,
+                "detected_stack": explanation.detected_stack,
+                "project_structure": explanation.project_structure,
+                "key_files_json": json.dumps(explanation.key_files),
+                "entrypoint": explanation.entrypoint,
+                "local_run": explanation.local_run,
+                "watchouts_json": json.dumps(explanation.watchouts),
+                "next_steps_json": json.dumps(explanation.next_steps),
+                "generated_at": explanation.generated_at,
+                "context_hash": explanation.context_hash,
+                "status": explanation.status,
+                "error_message": explanation.error_message,
+            },
+        )
+        self.conn.commit()
+
+    def _row_to_explanation(self, row) -> ProjectExplanation:
+        return ProjectExplanation(
+            id=row["id"],
+            project_id=row["project_id"],
+            model_name=row["model_name"],
+            overview=row["overview"],
+            probable_purpose=row["probable_purpose"],
+            detected_stack=row["detected_stack"],
+            project_structure=row["project_structure"],
+            key_files=json.loads(row["key_files_json"] or "[]"),
+            entrypoint=row["entrypoint"],
+            local_run=row["local_run"],
+            watchouts=json.loads(row["watchouts_json"] or "[]"),
+            next_steps=json.loads(row["next_steps_json"] or "[]"),
+            generated_at=row["generated_at"],
+            context_hash=row["context_hash"],
+            status=row["status"],
+            error_message=row["error_message"],
         )

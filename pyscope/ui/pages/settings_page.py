@@ -15,6 +15,7 @@ from pyscope.config import get_config
 
 class SettingsPage(QWidget):
     choose_root_requested = Signal()
+    ai_check_requested = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -41,12 +42,15 @@ class SettingsPage(QWidget):
         config_layout.addWidget(self.ai_label)
         config_layout.addWidget(self.model_label)
         config_layout.addWidget(self.scan_label)
+        self.check_ai_btn = QPushButton("Vérifier l'IA")
+        config_layout.addWidget(self.check_ai_btn)
 
         layout.addWidget(self.root_group)
         layout.addWidget(self.config_group)
         layout.addStretch(1)
 
         self.change_btn.clicked.connect(self.choose_root_requested.emit)
+        self.check_ai_btn.clicked.connect(self.ai_check_requested.emit)
 
     def update_values(self, root_dir: str) -> None:
         config = get_config()

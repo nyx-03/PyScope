@@ -5,12 +5,13 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from pyscope.core.database import Database
-from pyscope.core.models import Project, Dependency, Anomaly, AISummary
+from pyscope.core.models import Project, Dependency, Anomaly, AISummary, ProjectExplanation
 from pyscope.core.repositories import (
     ProjectRepository,
     DependencyRepository,
     AnomalyRepository,
     AISummaryRepository,
+    ProjectExplanationRepository,
 )
 from pyscope.scanner.discovery import discover_projects
 from pyscope.scanner.analyzer import analyze_project
@@ -19,6 +20,7 @@ from pyscope.scanner.project_classifier import classify_project
 from pyscope.scanner.health import compute_health
 from pyscope.scanner.anomalies import detect_anomalies
 from pyscope.ai.summarizer import ProjectSummarizer
+from pyscope.ai.explainer import ProjectExplainer
 from pyscope.utils.datetime_utils import iso_now
 
 
@@ -28,30 +30,39 @@ ProgressCallback = Callable[[int, int, str], None]
 
 
 class ProjectService:
-    def __init__(self, db: Database, summarizer: ProjectSummarizer) -> None:
+    def __init__(self, db: Database, summarizer: ProjectSummarizer, explainer: ProjectExplainer) -> None:
         self.db = db
         self.summarizer = summarizer
+        self.explainer = explainer
 
     def list_projects(self, root_dir: Optional[Path] = None) -> List[Project]:
         project_repo = ProjectRepository(self.db.connection())
         return project_repo.list_projects(str(root_dir) if root_dir else None)
 
-    def get_project_detail(self, project_id: int) -> Tuple[Optional[Project], List[Dependency], List[Anomaly], Optional[AISummary]]:
+    def get_project_detail(
+        self, project_id: int
+    ) -> Tuple[Optional[Project], List[Dependency], List[Anomaly], Optional[AISummary], Optional[ProjectExplanation]]:
         project_repo = ProjectRepository(self.db.connection())
         dependency_repo = DependencyRepository(self.db.connection())
         anomaly_repo = AnomalyRepository(self.db.connection())
         summary_repo = AISummaryRepository(self.db.connection())
+        explanation_repo = ProjectExplanationRepository(self.db.connection())
         project = project_repo.get_project(project_id)
         if not project:
-            return None, [], [], None
+            return None, [], [], None, None
         deps = dependency_repo.list_dependencies(project_id)
         anomalies = anomaly_repo.list_anomalies(project_id)
         summary = summary_repo.get_latest_summary(project_id)
-        return project, deps, anomalies, summary
+        explanation = explanation_repo.get_latest(project_id)
+        return project, deps, anomalies, summary, explanation
 
     def update_user_fields(self, project_id: int, user_status: Optional[str], user_note: Optional[str], favorite: Optional[bool]) -> None:
         project_repo = ProjectRepository(self.db.connection())
         project_repo.update_user_fields(project_id, user_status, user_note, favorite)
+
+    def set_ai_enabled(self, enabled: bool) -> None:
+        self.summarizer.enabled = enabled
+        self.explainer.enabled = enabled
 
     def get_latest_summary(self, project_id: int) -> Optional[AISummary]:
         summary_repo = AISummaryRepository(self.db.connection())
@@ -60,6 +71,60 @@ class ProjectService:
     def get_latest_summaries(self, project_ids: List[int]) -> dict[int, AISummary]:
         summary_repo = AISummaryRepository(self.db.connection())
         return summary_repo.list_latest_by_project_ids(project_ids)
+
+    def get_latest_explanation(self, project_id: int) -> Optional[ProjectExplanation]:
+        explanation_repo = ProjectExplanationRepository(self.db.connection())
+        return explanation_repo.get_latest(project_id)
+
+    def generate_explanation(self, project_id: int, force: bool = False) -> Optional[ProjectExplanation]:
+        project_repo = ProjectRepository(self.db.connection())
+        dependency_repo = DependencyRepository(self.db.connection())
+        explanation_repo = ProjectExplanationRepository(self.db.connection())
+
+        project = project_repo.get_project(project_id)
+        if not project:
+            return None
+        deps = dependency_repo.list_dependencies(project_id)
+        dep_dicts = [
+            {"name": d.dependency_name, "raw": d.raw_line, "source": d.source_file}
+            for d in deps
+        ]
+
+        analysis = {
+            "name": project.name,
+            "project_type": project.project_type,
+            "probable_entrypoint": project.probable_entrypoint,
+            "has_venv": project.has_venv,
+            "has_requirements": project.has_requirements,
+            "has_pyproject": project.has_pyproject,
+            "has_pipfile": project.has_pipfile,
+            "has_poetry_lock": project.has_poetry_lock,
+            "has_git": project.has_git,
+            "has_readme": project.has_readme,
+            "has_env_file": project.has_env_file,
+            "has_env_example": project.has_env_example,
+            "has_dockerfile": project.has_dockerfile,
+            "has_docker_compose": project.has_docker_compose,
+            "has_manage_py": project.has_manage_py,
+            "has_package_json": project.has_package_json,
+            "has_tests": project.has_tests,
+        }
+
+        context_hash = None
+        if not force:
+            _, context_hash = self.explainer.build_context(Path(project.path), analysis, dep_dicts)
+            cached = explanation_repo.get_cached(project_id, self.explainer.model_name, context_hash)
+            if cached:
+                return cached
+
+        context_hash, explanation = self.explainer.generate_explanation(
+            project_id, Path(project.path), analysis, dep_dicts, force=force
+        )
+        if not explanation:
+            return None
+
+        explanation_repo.save(explanation)
+        return explanation
 
     def list_all_anomalies(self, root_dir: Path) -> List[dict]:
         anomaly_repo = AnomalyRepository(self.db.connection())

@@ -33,6 +33,18 @@ class OllamaClient:
         except ValueError:
             return False
 
+    def list_models(self) -> list[str]:
+        try:
+            response = requests.get(f"{self.base_url}/api/tags", timeout=5)
+            if response.status_code != 200:
+                return []
+            data = response.json()
+            return [m.get("name", "") for m in data.get("models", [])]
+        except requests.RequestException:
+            return []
+        except ValueError:
+            return []
+
     def generate(self, model: str, prompt: str) -> Optional[str]:
         payload = {
             "model": model,

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
 )
 
-from pyscope.core.models import Project, Dependency, Anomaly, AISummary
+from pyscope.core.models import Project, Dependency, Anomaly, AISummary, ProjectExplanation
 from pyscope.utils.datetime_utils import pretty_datetime
 from pyscope.utils.size_utils import format_size
 from pyscope.ui.widgets.health_indicator import HealthIndicator
@@ -148,6 +148,25 @@ class ProjectDetailPanel(QWidget):
         self.ai_layout.addWidget(_ai_section("Avertissements", self.ai_warnings))
         self.ai_layout.addWidget(_ai_section("Recommandations", self.ai_next))
 
+        self.explain_group = QGroupBox("Explication du projet")
+        self.explain_layout = QVBoxLayout(self.explain_group)
+        self.explain_layout.setSpacing(6)
+        self.explain_status = QLabel("Aucune explication disponible.")
+        self.explain_status.setObjectName("InfoKey")
+        self.explain_text = QTextEdit()
+        self.explain_text.setReadOnly(True)
+        self.explain_text.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.explain_text.setObjectName("AiBlock")
+        actions_row = QHBoxLayout()
+        self.btn_explain = QPushButton("Générer l'explication")
+        self.btn_explain_regen = QPushButton("Régénérer")
+        actions_row.addWidget(self.btn_explain)
+        actions_row.addWidget(self.btn_explain_regen)
+        actions_row.addStretch(1)
+        self.explain_layout.addWidget(self.explain_status)
+        self.explain_layout.addWidget(self.explain_text)
+        self.explain_layout.addLayout(actions_row)
+
         self.dep_group = QGroupBox("Dépendances")
         self.dep_layout = QVBoxLayout(self.dep_group)
         self.dep_list = QListWidget()
@@ -210,6 +229,7 @@ class ProjectDetailPanel(QWidget):
 
         self.layout.addWidget(self.info_group)
         self.layout.addWidget(self.ai_group)
+        self.layout.addWidget(self.explain_group)
         self.layout.addWidget(self.dep_group)
         self.layout.addWidget(self.anomaly_group)
         self.layout.addWidget(self.notes_group)
@@ -220,6 +240,8 @@ class ProjectDetailPanel(QWidget):
         self.btn_terminal.clicked.connect(lambda: self.action_requested.emit("open_terminal"))
         self.btn_rescan.clicked.connect(lambda: self.action_requested.emit("rescan"))
         self.btn_ai.clicked.connect(lambda: self.action_requested.emit("regen_ai"))
+        self.btn_explain.clicked.connect(lambda: self.action_requested.emit("generate_explanation"))
+        self.btn_explain_regen.clicked.connect(lambda: self.action_requested.emit("regen_explanation"))
         self.btn_copy.clicked.connect(lambda: self.action_requested.emit("copy_path"))
         self.btn_deps.clicked.connect(lambda: self.action_requested.emit("show_deps"))
         self.btn_favorite.clicked.connect(lambda: self.action_requested.emit("toggle_favorite"))
@@ -241,6 +263,7 @@ class ProjectDetailPanel(QWidget):
         dependencies: List[Dependency],
         anomalies: List[Anomaly],
         summary: Optional[AISummary],
+        explanation: Optional[ProjectExplanation],
     ) -> None:
         self.current_project = project
         self.info_labels["Name"].setText(project.name)
@@ -292,6 +315,16 @@ class ProjectDetailPanel(QWidget):
             self.ai_warnings.setPlainText("-")
             self.ai_next.setPlainText("-")
 
+        if explanation and explanation.status == "success":
+            self.explain_status.setText("Explication générée")
+            self.explain_text.setPlainText(_format_explanation(explanation))
+        elif explanation and explanation.status == "error":
+            self.explain_status.setText(explanation.error_message or "Erreur de génération")
+            self.explain_text.setPlainText("Aucune explication disponible.")
+        else:
+            self.explain_status.setText("Aucune explication disponible.")
+            self.explain_text.setPlainText("")
+
     def clear(self) -> None:
         self.current_project = None
         for label in self.info_labels.values():
@@ -306,6 +339,8 @@ class ProjectDetailPanel(QWidget):
         self.ai_maturity.clear()
         self.ai_warnings.clear()
         self.ai_next.clear()
+        self.explain_text.clear()
+        self.explain_status.setText("")
         self.notes_text.clear()
         self.status_combo.setCurrentIndex(0)
         self.favorite_check.setChecked(False)
@@ -319,6 +354,11 @@ class ProjectDetailPanel(QWidget):
 
     def _on_save_note(self) -> None:
         self.note_saved.emit(self.notes_text.toPlainText())
+
+    def set_explanation_loading(self, loading: bool, message: str) -> None:
+        self.explain_status.setText(message)
+        self.btn_explain.setEnabled(not loading)
+        self.btn_explain_regen.setEnabled(not loading)
 
 
 def _ai_section(title: str, widget: QTextEdit) -> QWidget:
@@ -347,3 +387,26 @@ def _format_list(items: List[str]) -> str:
     if not cleaned:
         return "-"
     return "\n".join([f"• {item}" for item in cleaned])
+
+
+def _format_explanation(expl: ProjectExplanation) -> str:
+    lines = []
+    if expl.overview:
+        lines.append("Vue d’ensemble :\n" + expl.overview)
+    if expl.probable_purpose:
+        lines.append("Objectif probable :\n" + expl.probable_purpose)
+    if expl.detected_stack:
+        lines.append("Stack technique :\n" + expl.detected_stack)
+    if expl.project_structure:
+        lines.append("Structure du projet :\n" + expl.project_structure)
+    if expl.key_files:
+        lines.append("Fichiers / dossiers clés :\n- " + "\n- ".join(expl.key_files))
+    if expl.entrypoint:
+        lines.append("Point d’entrée probable :\n" + expl.entrypoint)
+    if expl.local_run:
+        lines.append("Exécution locale probable :\n" + expl.local_run)
+    if expl.watchouts:
+        lines.append("Points de vigilance :\n- " + "\n- ".join(expl.watchouts))
+    if expl.next_steps:
+        lines.append("Recommandations :\n- " + "\n- ".join(expl.next_steps))
+    return "\n\n".join(lines) if lines else "Aucune explication disponible."

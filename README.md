@@ -8,6 +8,7 @@ PyScope est une application desktop locale qui analyse des projets sur disque, d
 - Scan configurable par dossier racine
 - Détection de stack, dépendances, anomalies et point d’entrée
 - Résumé IA structuré avec cache par hash de contexte
+- Explication de projet détaillée (IA)
 - Score de santé explicable
 - Interface multi‑pages avec navigation latérale
 
@@ -55,9 +56,11 @@ Les variables suivantes sont supportées (voir `.env.example`) :
 - `DATABASE_PATH`
 - `OLLAMA_BASE_URL`
 - `OLLAMA_MODEL`
+- `OLLAMA_REQUIRED_MODELS`
 - `OLLAMA_TIMEOUT`
 - `AI_ENABLED`
 - `AI_MAX_CONTEXT_CHARS`
+- `AI_STARTUP_CHECK`
 - `SCAN_MAX_DEPTH`
 - `SCAN_EXCLUDED_DIRS`
 

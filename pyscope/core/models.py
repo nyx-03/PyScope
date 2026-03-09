@@ -71,3 +71,23 @@ class AISummary:
     suggested_next_steps: List[str]
     generated_at: Optional[str]
     context_hash: Optional[str]
+
+
+@dataclass
+class ProjectExplanation:
+    id: Optional[int]
+    project_id: int
+    model_name: str
+    overview: Optional[str]
+    probable_purpose: Optional[str]
+    detected_stack: Optional[str]
+    project_structure: Optional[str]
+    key_files: List[str]
+    entrypoint: Optional[str]
+    local_run: Optional[str]
+    watchouts: List[str]
+    next_steps: List[str]
+    generated_at: Optional[str]
+    context_hash: Optional[str]
+    status: Optional[str]
+    error_message: Optional[str]

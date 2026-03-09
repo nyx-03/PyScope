@@ -3,12 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from pyscope.core.database import Database
-from pyscope.core.models import Project, Dependency, Anomaly, AISummary
+from pyscope.core.models import Project, Dependency, Anomaly, AISummary, ProjectExplanation
 from pyscope.core.repositories import (
     ProjectRepository,
     DependencyRepository,
     AnomalyRepository,
     AISummaryRepository,
+    ProjectExplanationRepository,
 )
 
 
@@ -23,6 +24,7 @@ class TestRepositories(unittest.TestCase):
                 dep_repo = DependencyRepository(conn)
                 anomaly_repo = AnomalyRepository(conn)
                 summary_repo = AISummaryRepository(conn)
+                explanation_repo = ProjectExplanationRepository(conn)
 
                 project = Project(
                     id=None,
@@ -87,6 +89,26 @@ class TestRepositories(unittest.TestCase):
                 )
                 summary_repo.save_summary(summary)
 
+                explanation = ProjectExplanation(
+                    id=None,
+                    project_id=project_id,
+                    model_name="qwen2.5-coder",
+                    overview="Vue d'ensemble",
+                    probable_purpose="Objectif",
+                    detected_stack="Python, FastAPI",
+                    project_structure="Structure",
+                    key_files=["main.py", "app/"],
+                    entrypoint="main.py",
+                    local_run="uvicorn main:app",
+                    watchouts=["Config manquante"],
+                    next_steps=["Ajouter tests"],
+                    generated_at="2026-03-09T00:00:00+00:00",
+                    context_hash="exp-hash",
+                    status="success",
+                    error_message=None,
+                )
+                explanation_repo.save(explanation)
+
                 loaded = project_repo.get_project(project_id)
                 self.assertIsNotNone(loaded)
                 self.assertEqual(loaded.root_dir, str(Path(tmp)))
@@ -95,6 +117,7 @@ class TestRepositories(unittest.TestCase):
                 self.assertEqual(len(dep_repo.list_dependencies(project_id)), 2)
                 self.assertEqual(len(anomaly_repo.list_anomalies(project_id)), 1)
                 self.assertIsNotNone(summary_repo.get_latest_summary(project_id))
+                self.assertIsNotNone(explanation_repo.get_latest(project_id))
             finally:
                 db.close()
 

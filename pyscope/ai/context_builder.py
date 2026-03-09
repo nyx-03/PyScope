@@ -58,6 +58,56 @@ def build_context(
     return context, context_hash
 
 
+def build_explanation_context(
+    project_path: Path,
+    analysis: Dict[str, object],
+    dependencies: List[Dict[str, str]],
+    max_chars: int | None = None,
+) -> Tuple[str, str]:
+    sections: List[str] = []
+
+    sections.append(f"Project name: {analysis.get('name')}")
+    sections.append(f"Path: {project_path}")
+    sections.append(f"Entry point: {analysis.get('probable_entrypoint')}")
+    sections.append(f"Detected type: {analysis.get('project_type')}")
+
+    flags = {
+        "git": analysis.get("has_git"),
+        "venv": analysis.get("has_venv"),
+        "tests": analysis.get("has_tests"),
+        "docker": analysis.get("has_dockerfile") or analysis.get("has_docker_compose"),
+        "requirements": analysis.get("has_requirements"),
+        "pyproject": analysis.get("has_pyproject"),
+        "pipfile": analysis.get("has_pipfile"),
+        "package_json": analysis.get("has_package_json"),
+        "readme": analysis.get("has_readme"),
+    }
+    flags_text = ", ".join([f"{k}={bool(v)}" for k, v in flags.items()])
+    sections.append(f"Flags: {flags_text}")
+
+    root_files, root_dirs = _list_root(project_path)
+    sections.append(f"Root folders: {', '.join(root_dirs) if root_dirs else 'none'}")
+    sections.append(f"Root files: {', '.join(root_files) if root_files else 'none'}")
+
+    readme = _read_readme(project_path)
+    if readme:
+        sections.append("README excerpt:\n" + readme)
+
+    if dependencies:
+        dep_names = sorted({dep['name'] for dep in dependencies})
+        sections.append("Dependencies: " + ", ".join(dep_names[:60]))
+
+    excerpts = _collect_excerpts(project_path)
+    if excerpts:
+        sections.append("Key file excerpts:\n" + "\n---\n".join(excerpts))
+
+    context = "\n\n".join(sections)
+    limit = max_chars if max_chars is not None else MAX_CONTEXT_CHARS
+    context = truncate_text(context, limit)
+    context_hash = hashlib.sha256(context.encode("utf-8")).hexdigest()
+    return context, context_hash
+
+
 def _list_root(project_path: Path) -> Tuple[List[str], List[str]]:
     files: List[str] = []
     dirs: List[str] = []

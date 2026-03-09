@@ -22,10 +22,12 @@ class AppConfig:
     scan_excluded_dirs: list[str]
     ollama_base_url: str
     ollama_model: str
+    ollama_required_models: list[str]
     ollama_timeout: int
     database_path: Path
     ai_enabled: bool
     ai_max_context_chars: int
+    ai_startup_check: bool
 
 
 _config: AppConfig | None = None
@@ -49,10 +51,16 @@ def get_config() -> AppConfig:
     scan_excluded_dirs = [d.strip() for d in excluded_raw.split(",") if d.strip()]
     ollama_base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_model = os.getenv("OLLAMA_MODEL", "qwen2.5-coder")
+    required_raw = os.getenv("OLLAMA_REQUIRED_MODELS", "").strip()
+    if required_raw:
+        ollama_required_models = [m.strip() for m in required_raw.split(",") if m.strip()]
+    else:
+        ollama_required_models = [ollama_model]
     ollama_timeout = int(os.getenv("OLLAMA_TIMEOUT", "120"))
     database_path = Path(os.getenv("DATABASE_PATH", "./data/pyscope.db"))
     ai_enabled = os.getenv("AI_ENABLED", "true").lower() in {"1", "true", "yes", "on"}
     ai_max_context_chars = int(os.getenv("AI_MAX_CONTEXT_CHARS", "6000"))
+    ai_startup_check = os.getenv("AI_STARTUP_CHECK", "true").lower() in {"1", "true", "yes", "on"}
 
     _config = AppConfig(
         root_projects_dir=root_projects_dir,
@@ -60,9 +68,11 @@ def get_config() -> AppConfig:
         scan_excluded_dirs=scan_excluded_dirs,
         ollama_base_url=ollama_base_url,
         ollama_model=ollama_model,
+        ollama_required_models=ollama_required_models,
         ollama_timeout=ollama_timeout,
         database_path=database_path,
         ai_enabled=ai_enabled,
         ai_max_context_chars=ai_max_context_chars,
+        ai_startup_check=ai_startup_check,
     )
     return _config
